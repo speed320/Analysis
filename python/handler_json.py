@@ -242,10 +242,14 @@ class Handler:
 
     def process_request(self, json_input):
         """Основной метод обработки запросов"""
-        if isinstance(json_input, str):
-            json_input = json.loads(json_input)
+        # Инициализируем на случай, если парсинг упадет
+        parsed_input = json_input if isinstance(json_input, dict) else {}
 
         try:
+            if isinstance(json_input, str):
+                json_input = json.loads(json_input)
+                parsed_input = json_input # сохраняем для except
+
             request_type = self.detect_request_type(json_input)
 
             if request_type == 'analysis':
@@ -259,8 +263,8 @@ class Handler:
         except Exception as e:
             print(e)
             response = {
-                "request_id": json_input.get('request_id') if isinstance(json_input, dict) else None,
-                "user_id": json_input.get('user_id') if isinstance(json_input, dict) else None,
+                "request_id": parsed_input.get('request_id') if isinstance(parsed_input, dict) else None,
+                "user_id": parsed_input.get('user_id') if isinstance(parsed_input, dict) else None,
                 "action": "ERROR",
                 "status": "ERROR"
             }

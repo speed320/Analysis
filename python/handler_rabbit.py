@@ -101,27 +101,27 @@ class RabbitMQHandler:
                 raise
 
     def process_message(self, channel, method, properties, body):
-        input_data = None
-       # Обработка входящего сообщения
+        req_id = None
         try:
-            # Парсим JSON
-            input_data = body.decode('utf-8')
+            # Декодируем и парсим JSON
+            input_data_str = body.decode('utf-8')
+            input_data_dict = json.loads(input_data_str)
+
+            req_id = input_data_dict.get('request_id')
             routing_key = method.routing_key
 
-            # передаем JSON обработчику
-            result = self.handler.process_request(input_data)
+            # Передаем словарь обработчику
+            result = self.handler.process_request(input_data_dict)
 
-            # Отправляем результат обратно
             output_routing_key = self.output_key_mapping.get(routing_key)
             if output_routing_key:
                 self.send_response(result, output_routing_key)
 
-            # Подтверждаем обработку
             channel.basic_ack(delivery_tag=method.delivery_tag)
 
         except Exception:
             error_response = {
-                "request_id": input_data.get('request_id') if input_data else None,
+                "request_id": req_id,  # Теперь тут безопасно
                 "action": "ERROR",
                 "status": "ERROR"
             }
