@@ -18,15 +18,15 @@ export default defineConfig({
   server: {
     proxy: {
       '/api/auth': {
-        target: 'http://localhost:8082',
+        target: 'http://localhost:8084',
         changeOrigin: true
       },
       '/api/results': {
-        target: 'http://localhost:8081',
+        target: 'http://localhost:8083',
         changeOrigin: true,
       },
       '/api/marketing': {
-        target: 'http://localhost:8080',
+        target: 'http://localhost:8082',
         changeOrigin: true,
       }
     }
