@@ -1,47 +1,34 @@
-<script>
-import {defineComponent, onMounted} from "vue";
-import Header from "@/components/Header.vue";
-import Footer from "@/components/Footer.vue";
-import {useRouter} from "vue-router";
-
-  export default defineComponent({
-    components: {Footer, Header},
-    setup(){
-      const router = useRouter()
-      // onMounted(()=>{
-      //   if(localStorage.getItem('token')){
-      //     router.push('/parameters')
-      //   }
-      //   else{
-      //     router.push('/login')
-      //   }
-      // });
-    }
-  })
-
+<script setup>
+import Header from '@/components/Header.vue'
+import Footer from '@/components/Footer.vue'
 </script>
 
 <template>
-  <Header></Header>
-  <main class="main">
-  <router-view></router-view>
+  <a href="#main-content" class="skip-link">Перейти к содержимому</a>
+  <Header />
+  <main id="main-content" class="main" tabindex="-1">
+    <router-view />
   </main>
-  <Footer></Footer>
+  <Footer />
 </template>
 
 <style>
-  *{
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
+#app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.main {
+  flex: 1;
+  margin-bottom: 60px;
+  margin-top: 40px;
+  outline: none;
+}
+
+@media (max-width: 767px) {
+  .main {
+    margin-top: 24px;
+    margin-bottom: 32px;
   }
-  #app {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-  }
-  .main{
-    margin-bottom: 60px;
-    margin-top: 50px;
-  }
+}
 </style>
