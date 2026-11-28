@@ -1,32 +1,25 @@
 <script>
-import { computed, reactive, ref, watch, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
 import TopControls from '@/components/TopControls.vue'
-import ParametersForm from "@/components/ParametersForm.vue";
-import PredictionForm from "@/components/PredictionForm.vue";
-// import defaultData from '@/dafaultPayloadData.json' // Оставил закомментированным, если нужно
+import ParametersForm from '@/components/ParametersForm.vue'
+import PredictionForm from '@/components/PredictionForm.vue'
+import { apiFetch } from '@/api/http'
 
 export default {
-  name: "InputParameters",
+  name: 'InputParameters',
   components: {
     PredictionForm,
     ParametersForm,
     TopControls,
   },
   setup() {
-    const PLATFORM_LABELS = {
-      VK: 'VK (ВКонтакте)',
-      TV: 'ТВ реклама',
-      NEWSPAPER: 'Печатные СМИ',
-      PROMOTIONAL: 'Промо материалы'
-    };
-
     class PlatformStats {
       constructor(id, month, costs, sales, isNew = false) {
-        this.id = id || null;
-        this.changed = isNew;
-        this.month = month;
-        this.costs = costs != null ? Number(costs).toFixed(2) : "0.00";
-        this.sales = sales != null ? Number(sales).toFixed(2) : "0.00";
+        this.id = id || null
+        this.changed = isNew
+        this.month = month
+        this.costs = costs != null ? Number(costs).toFixed(2) : '0.00'
+        this.sales = sales != null ? Number(sales).toFixed(2) : '0.00'
       }
     }
 
@@ -37,232 +30,195 @@ export default {
           TV: [],
           NEWSPAPER: [],
           PROMOTIONAL: [],
-        };
+        }
       }
 
       clearData() {
-        Object.keys(this.data).forEach(platform => {
-          this.data[platform] = [];
-        });
+        Object.keys(this.data).forEach((platform) => {
+          this.data[platform] = []
+        })
       }
 
       addStats(platform, id, month, costs, sales, isNew = false) {
         if (this.data[platform]) {
           this.data[platform].push(
-              new PlatformStats(id, month, costs, sales, isNew)
-          );
+            new PlatformStats(id, month, costs, sales, isNew)
+          )
         }
       }
 
       async delStats(platform, targetItem) {
-        if (!this.data[platform]) return;
+        if (!this.data[platform]) return
 
         if (targetItem.id) {
           try {
-            const response = await fetch(`/api/marketing/all/data/${targetItem.id}`, {
+            await apiFetch(`/api/marketing/all/data/${targetItem.id}`, {
               method: 'DELETE',
-              headers: {
-                'Authorization': `Bearer ${localStorage.getItem('token')}`,
-                'Content-Type': 'application/json'
-              }
-            });
-
-            if (!response.ok) {
-              throw new Error(`Ошибка сервера: ${response.status}`);
-            }
-            console.log(`Запись ${targetItem.id} удалена с сервера`);
+            })
           } catch (error) {
-            console.error('Не удалось удалить запись на сервере:', error);
-            alert('Ошибка при удалении строки с сервера.');
-            return;
+            console.error('Не удалось удалить запись на сервере:', error)
+            alert(error.message || 'Ошибка при удалении строки с сервера.')
+            return
           }
         }
 
-        this.data[platform] = this.data[platform].filter(item => item !== targetItem);
+        this.data[platform] = this.data[platform].filter((item) => item !== targetItem)
       }
 
       getPlatforms() {
-        return Object.keys(this.data);
-      }
-
-      loadJSON(json) {
-        if (!json || !json.data) return;
-        json.data.forEach(item => {
-          this.addStats(
-              item.platform,
-              item.id || null,
-              item.month,
-              item.costs,
-              item.sales,
-              false
-          );
-        });
+        return Object.keys(this.data)
       }
     }
 
-    const platformIdMap = reactive({});
-    const platformNameMap = reactive({});
-    const analytics = reactive(new PlatformsAnalytics());
-
-    // Состояние загрузки для предотвращения двойных кликов
-    const isSaving = ref(false);
+    const platformIdMap = reactive({})
+    const platformNameMap = reactive({})
+    const analytics = reactive(new PlatformsAnalytics())
+    const isSaving = ref(false)
+    const isLoadingData = ref(false)
+    const loadError = ref('')
+    const saveMessage = ref('')
+    let saveMessageTimer = null
 
     const fetchPlatforms = async () => {
+      isLoadingData.value = true
+      loadError.value = ''
       try {
-        const platfornResponse = await fetch('/api/marketing/platforms');
-        if (!platfornResponse.ok) {
-          throw new Error(`Ошибка загрузки платформ: ${platfornResponse.status}`);
-        }
-        const platformsList = await platfornResponse.json();
+        const platformsList = await apiFetch('/api/marketing/platforms', {
+          auth: false,
+        })
 
-        Object.keys(platformIdMap).forEach(key => delete platformIdMap[key]);
-        platformsList.forEach(item => {
-          platformIdMap[item.platformName] = item.id;
-          platformNameMap[item.id] = item.platformName;
-        });
+        Object.keys(platformIdMap).forEach((key) => delete platformIdMap[key])
+        platformsList.forEach((item) => {
+          platformIdMap[item.platformName] = item.id
+          platformNameMap[item.id] = item.platformName
+        })
 
-        const dataResponse = await fetch('/api/marketing/all/data', {
+        const savedData = await apiFetch('/api/marketing/all/data', {
           method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`,
-            'Content-Type': 'application/json'
-          }
-        });
-        if (!dataResponse.ok) {
-          throw new Error(`Ошибка данных: ${dataResponse.status}`);
-        }
-        const savedData = await dataResponse.json();
-        const dataArray = Array.isArray(savedData) ? savedData : (savedData.data || []);
+        })
+        const dataArray = Array.isArray(savedData)
+          ? savedData
+          : savedData?.data || []
 
-        analytics.clearData();
+        analytics.clearData()
 
-        dataArray.forEach(item => {
+        dataArray.forEach((item) => {
           analytics.addStats(
-              item.platformName,
-              item.id,
-              item.reportingMonth,
-              item.costs,
-              item.salesVolume,
-              false
-          );
-        });
-
+            item.platformName,
+            item.id,
+            item.reportingMonth,
+            item.costs,
+            item.salesVolume,
+            false
+          )
+        })
       } catch (error) {
-        console.error('Не удалось загрузить данные с сервера, откат к локальному JSON:', error);
-        const fallback = { VK: 1, TV: 2, NEWSPAPER: 3, PROMOTIONAL: 4 };
-        Object.assign(platformIdMap, fallback);
-        Object.assign(platformNameMap, { 1: "VK", 2: "TV", 3: "NEWSPAPER", 4: "PROMOTIONAL" });
-        analytics.clearData();
-        // Вставьте здесь fallback данные, если нужно
+        console.error('Не удалось загрузить данные с сервера:', error)
+        loadError.value = error.message || 'Не удалось загрузить данные'
+        const fallback = { VK: 1, TV: 2, NEWSPAPER: 3, PROMOTIONAL: 4 }
+        Object.assign(platformIdMap, fallback)
+        Object.assign(platformNameMap, {
+          1: 'VK',
+          2: 'TV',
+          3: 'NEWSPAPER',
+          4: 'PROMOTIONAL',
+        })
+        analytics.clearData()
+      } finally {
+        isLoadingData.value = false
       }
-    };
+    }
 
     onMounted(() => {
-      fetchPlatforms();
-    });
+      fetchPlatforms()
+    })
 
-    const platforms = analytics.getPlatforms();
-    const selectedPlatform = ref(platforms[0]);
+    const platforms = analytics.getPlatforms()
+    const selectedPlatform = ref(platforms[0])
 
     const totalChangedCount = computed(() => {
-      let count = 0;
-      platforms.forEach(platform => {
-        const platformData = analytics.data[platform] || [];
-        count += platformData.filter(item => item.changed).length;
-      });
-      return count;
-    });
+      let count = 0
+      platforms.forEach((platform) => {
+        const platformData = analytics.data[platform] || []
+        count += platformData.filter((item) => item.changed).length
+      })
+      return count
+    })
 
-    // ГЛОБАЛЬНАЯ ВАЛИДАЦИЯ: Проверяем, есть ли ошибки во ВСЕХ вкладках
     const hasGlobalValidationErrors = computed(() => {
       for (const platform of platforms) {
-        const platformData = analytics.data[platform] || [];
+        const platformData = analytics.data[platform] || []
+        const months = platformData.map((i) => i.month)
+        const uniqueMonths = new Set(months)
+        if (months.length !== uniqueMonths.size) return true
 
-        // Проверка дублей месяцев
-        const months = platformData.map(i => i.month);
-        const uniqueMonths = new Set(months);
-        if (months.length !== uniqueMonths.size) return true;
-
-        // Проверка корректности чисел
         for (const item of platformData) {
-          const c = Number(String(item.costs).replace(',', '.'));
-          const s = Number(String(item.sales).replace(',', '.'));
-          if (isNaN(c) || c < 0 || String(item.costs).trim() === '') return true;
-          if (isNaN(s) || s < 0 || String(item.sales).trim() === '') return true;
+          const c = Number(String(item.costs).replace(',', '.'))
+          const s = Number(String(item.sales).replace(',', '.'))
+          if (isNaN(c) || c < 0 || String(item.costs).trim() === '') return true
+          if (isNaN(s) || s < 0 || String(item.sales).trim() === '') return true
         }
       }
-      return false;
-    });
+      return false
+    })
 
     const saveAllChanges = async () => {
       if (totalChangedCount.value === 0 || hasGlobalValidationErrors.value) {
-        return;
+        return
       }
 
-      isSaving.value = true;
-      const payload = [];
-      const serverRowsToDelete = [];
+      isSaving.value = true
+      saveMessage.value = ''
+      const payload = []
+      const serverRowsToDelete = []
 
-      platforms.forEach(platform => {
-        const platformData = analytics.data[platform] || [];
-        const changedRows = platformData.filter(item => item.changed);
+      platforms.forEach((platform) => {
+        const platformData = analytics.data[platform] || []
+        const changedRows = platformData.filter((item) => item.changed)
 
-        changedRows.forEach(item => {
+        changedRows.forEach((item) => {
           if (item.id) {
-            serverRowsToDelete.push(item.id);
+            serverRowsToDelete.push(item.id)
           }
 
           payload.push({
             platformId: platformIdMap[platform] || 0,
             reportingMonth: item.month,
             costs: Number(String(item.costs).replace(',', '.')) || 0,
-            salesVolume: Number(String(item.sales).replace(',', '.')) || 0
-          });
-        });
-      });
+            salesVolume: Number(String(item.sales).replace(',', '.')) || 0,
+          })
+        })
+      })
 
       try {
-        const token = localStorage.getItem('token');
-
         if (serverRowsToDelete.length > 0) {
-          console.log(`Удаление устаревших строк: ${serverRowsToDelete.length}`);
-          const deletePromises = serverRowsToDelete.map(id =>
-              fetch(`/api/marketing/all/data/${id}`, {
-                method: 'DELETE',
-                headers: {
-                  'Authorization': `Bearer ${token}`,
-                  'Content-Type': 'application/json'
-                }
-              }).then(res => {
-                if (!res.ok) throw new Error(`Не удалось удалить строку с ID ${id}`);
-              })
-          );
-          await Promise.all(deletePromises);
+          await Promise.all(
+            serverRowsToDelete.map((id) =>
+              apiFetch(`/api/marketing/all/data/${id}`, { method: 'DELETE' })
+            )
+          )
         }
 
-        const response = await fetch('/api/marketing/data', {
+        await apiFetch('/api/marketing/data', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify(payload),
-        });
+          body: payload,
+        })
 
-        if (!response.ok) {
-          throw new Error(`HTTP error! Status: ${response.status}`);
-        }
+        saveMessage.value = 'Данные успешно сохранены!'
+        if (saveMessageTimer) clearTimeout(saveMessageTimer)
+        saveMessageTimer = setTimeout(() => {
+          saveMessage.value = ''
+        }, 4000)
 
-        alert('Данные успешно сохранены!');
-        await fetchPlatforms();
-
+        await fetchPlatforms()
       } catch (error) {
-        console.error('Ошибка в процессе перезаписи данных:', error);
-        alert('Не удалось корректно обновить данные на сервере.');
+        console.error('Ошибка в процессе перезаписи данных:', error)
+        saveMessage.value = ''
+        alert(error.message || 'Не удалось корректно обновить данные на сервере.')
       } finally {
-        isSaving.value = false;
+        isSaving.value = false
       }
-    };
+    }
 
     return {
       analytics,
@@ -271,10 +227,14 @@ export default {
       totalChangedCount,
       hasGlobalValidationErrors,
       isSaving,
+      isLoadingData,
+      loadError,
+      saveMessage,
       saveAllChanges,
+      fetchPlatforms,
       platformIdMap,
     }
-  }
+  },
 }
 </script>
 
@@ -282,21 +242,46 @@ export default {
   <div class="container">
     <div class="input-parameters">
       <div class="input-parameters__header">
-        <span>Платформы:</span>
+        <h1 class="input-parameters__title">Платформы</h1>
         <TopControls
-            :platforms="platforms"
-            v-model:selectedPlatform="selectedPlatform"
+          :platforms="platforms"
+          v-model:selectedPlatform="selectedPlatform"
         />
       </div>
 
+      <div
+        v-if="isLoadingData"
+        class="status-banner"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+      >
+        <span class="ui-spinner ui-spinner--dark" aria-hidden="true" />
+        Загрузка данных...
+      </div>
+      <div v-else-if="loadError" class="status-banner status-banner--error" role="alert">
+        <span>{{ loadError }}</span>
+        <button type="button" class="ui-btn ui-btn--ghost retry-btn" @click="fetchPlatforms">
+          Повторить
+        </button>
+      </div>
+      <div
+        v-else-if="saveMessage"
+        class="status-banner status-banner--ok"
+        role="status"
+        aria-live="polite"
+      >
+        {{ saveMessage }}
+      </div>
+
       <div class="main-card">
-        <div class="parameters-grid">
+        <section class="parameters-grid" aria-label="Ввод данных">
           <ParametersForm
-              :analytics="analytics"
-              :selectedPlatform="selectedPlatform"
+            :analytics="analytics"
+            :selectedPlatform="selectedPlatform"
           />
-          <div class="footer">
-            <span v-if="hasGlobalValidationErrors" class="error-count">
+          <div class="footer-actions">
+            <span v-if="hasGlobalValidationErrors" class="error-count" role="alert">
               Исправьте ошибки перед сохранением
             </span>
             <span v-else-if="totalChangedCount > 0" class="changed-count">
@@ -304,22 +289,27 @@ export default {
             </span>
 
             <button
-                class="btn-submit"
-                @click="saveAllChanges"
-                :disabled="totalChangedCount === 0 || hasGlobalValidationErrors || isSaving"
+              type="button"
+              class="ui-btn ui-btn--primary save-btn"
+              :disabled="totalChangedCount === 0 || hasGlobalValidationErrors || isSaving"
+              :aria-busy="isSaving"
+              @click="saveAllChanges"
             >
-              <template v-if="isSaving">Сохранение...</template>
-              <template v-else>{{ totalChangedCount > 0 ? 'Сохранить' : 'Нет изменений' }}</template>
+              <span v-if="isSaving" class="ui-spinner" aria-hidden="true" />
+              <span>
+                {{ isSaving ? 'Сохранение...' : (totalChangedCount > 0 ? 'Сохранить' : 'Нет изменений') }}
+              </span>
             </button>
           </div>
-        </div>
+        </section>
 
-        <div class="parameters-grid">
+        <section class="parameters-grid" aria-label="Прогноз">
           <PredictionForm
-              :analytics="analytics"
-              :selectedPlatform="selectedPlatform"
+            :analytics="analytics"
+            :selectedPlatform="selectedPlatform"
+            :platformIdMap="platformIdMap"
           />
-        </div>
+        </section>
       </div>
     </div>
   </div>
@@ -328,70 +318,121 @@ export default {
 <style scoped lang="scss">
 @use "@/assets/constants" as *;
 
-.main-card {
-  display: flex;
-  gap: 20px;
+.input-parameters {
+  width: 100%;
+  min-width: 0;
+
+  &__header {
+    display: flex;
+    gap: 12px 20px;
+    align-items: center;
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: clamp(20px, 2.5vw, 24px);
+    font-weight: 600;
+  }
 }
+
+.main-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  width: 100%;
+}
+
 .parameters-grid {
   border-radius: 15px;
   background: white;
   border: 2px solid $light-gray;
-  padding: 40px;
+  padding: clamp(16px, 3vw, 32px);
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
-.input-parameters {
-  &__header {
-    display: flex;
-    gap: 20px;
-    font-size: 24px;
-    font-weight: 600;
-    align-items: center;
-    margin-bottom: 20px;
+
+.status-banner {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: $gray-100;
+  color: $gray-600;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  &--error {
+    background: $error-bg;
+    color: $error;
+    border: 1px solid $error-border;
+  }
+
+  &--ok {
+    background: $success-bg;
+    color: $success;
+    border: 1px solid $success-border;
   }
 }
-.footer {
+
+.retry-btn {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+
+.footer-actions {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  margin-top: 40px;
-  gap: 20px;
+  margin-top: 24px;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .changed-count {
   font-size: 14px;
-  color: #ffa940;
+  color: $warning;
   font-weight: 500;
 }
 
 .error-count {
   font-size: 14px;
-  color: #ff4d4f;
+  color: $error;
   font-weight: 500;
 }
 
-.btn-submit {
-  background: #f27b00;
-  color: white;
-  border: none;
-  padding: 12px 60px;
-  border-radius: 20px;
-  font-size: 18px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: transform 0.1s, background 0.2s, opacity 0.2s;
+.save-btn {
+  min-width: 160px;
+}
 
-  &:hover:not(:disabled) {
-    background: #e67500;
+@media (max-width: 1100px) {
+  .main-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 767px) {
+  .input-parameters__header {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  &:active:not(:disabled) {
-    transform: scale(0.98);
+  .footer-actions {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  &:disabled {
-    background: #d9d9d9;
-    cursor: not-allowed;
-    opacity: 0.6;
+  .save-btn,
+  .retry-btn {
+    width: 100%;
+    margin-left: 0;
   }
 }
 </style>
