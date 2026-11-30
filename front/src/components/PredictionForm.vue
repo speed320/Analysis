@@ -1,13 +1,13 @@
 <script>
-import { ref, computed, onBeforeUnmount } from 'vue';
+import { ref, onBeforeUnmount } from 'vue'
+import { apiFetch, pollUntilDone } from '@/api/http'
 
-// 1. Создаем словарь внутри скрипта компонента
 const PLATFORM_LABELS = {
   VK: 'VK',
   TV: 'ТВ',
   NEWSPAPER: 'Газеты',
-  PROMOTIONAL: 'Промо материалы'
-};
+  PROMOTIONAL: 'Промо материалы',
+}
 
 export default {
   props: {
@@ -15,168 +15,199 @@ export default {
     selectedPlatform: String,
     platformIdMap: {
       type: Object,
-      default: () => ({ VK: 1, TV: 2, NEWSPAPER: 3, PROMOTIONAL: 4 })
-    }
+      default: () => ({ VK: 1, TV: 2, NEWSPAPER: 3, PROMOTIONAL: 4 }),
+    },
   },
   setup(props) {
-    const plannedCosts = ref("10.00");
-    const predictionResult = ref(null);
-    const loading = ref(false);
-    const loadingStatus = ref("");
+    const plannedCosts = ref('10.00')
+    const predictionResult = ref(null)
+    const loading = ref(false)
+    const loadingStatus = ref('')
+    const errorMessage = ref('')
+    const fieldError = ref('')
 
-    let pollInterval = null;
+    let activePoll = null
+
+    const cancelPrediction = () => {
+      if (activePoll) {
+        activePoll.cancel()
+        activePoll = null
+      }
+      loading.value = false
+      loadingStatus.value = ''
+    }
 
     onBeforeUnmount(() => {
-      clearInterval(pollInterval);
-    });
+      cancelPrediction()
+    })
 
     const formatDecimal = () => {
-      if (!plannedCosts.value) return;
-      const value = Number(String(plannedCosts.value).replace(',', '.'));
+      if (!plannedCosts.value) return
+      const value = Number(String(plannedCosts.value).replace(',', '.'))
       if (!Number.isNaN(value)) {
-        plannedCosts.value = value.toFixed(2);
+        plannedCosts.value = value.toFixed(2)
       }
-    };
+    }
+
+    const validate = () => {
+      fieldError.value = ''
+      const raw = String(plannedCosts.value ?? '').trim()
+      if (!raw) {
+        fieldError.value = 'Укажите планируемые расходы'
+        return false
+      }
+      const value = Number(raw.replace(',', '.'))
+      if (Number.isNaN(value)) {
+        fieldError.value = 'Введите число'
+        return false
+      }
+      if (value <= 0) {
+        fieldError.value = 'Сумма должна быть больше 0'
+        return false
+      }
+      return true
+    }
 
     const startPrediction = async () => {
-      if (loading.value) return;
+      if (loading.value) return
+      if (!validate()) return
 
-      const currentPlatformName = props.selectedPlatform;
-      const platformId = props.platformIdMap[currentPlatformName] || 1;
+      cancelPrediction()
+      const currentPlatformName = props.selectedPlatform
+      const platformId = props.platformIdMap[currentPlatformName] || 1
 
-      loading.value = true;
-      loadingStatus.value = "Инициализация...";
-      predictionResult.value = null;
+      loading.value = true
+      loadingStatus.value = 'Инициализация...'
+      predictionResult.value = null
+      errorMessage.value = ''
 
       try {
-        const response = await fetch('/api/marketing/predict', {
+        const predictData = await apiFetch('/api/marketing/predict', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          },
-          body: JSON.stringify({
+          body: {
             platformId: Number(platformId),
-            costs: Number(plannedCosts.value) || 0
-          })
-        });
+            costs: Number(plannedCosts.value) || 0,
+          },
+        })
 
-        if (!response.ok) throw new Error(`Ошибка инициализации: ${response.status}`);
+        const requestId = predictData.requestId
+        if (!requestId) throw new Error('Не получен requestId от сервера')
 
-        const predictData = await response.json();
-        const requestId = predictData.requestId;
+        loadingStatus.value = 'Расчёт модели...'
 
-        if (!requestId) throw new Error("Не получен requestId от сервера");
+        activePoll = pollUntilDone({
+          url: `/api/results/${requestId}`,
+          intervalMs: 1000,
+          maxAttempts: 90,
+          onStatus(status, _data, attempts) {
+            loadingStatus.value = status
+              ? `Статус: ${status} (${attempts}/90)`
+              : `Вычисления на сервере... (${attempts}/90)`
+          },
+        })
 
-        loadingStatus.value = "Расчет модели...";
-
-        pollInterval = setInterval(async () => {
-          await checkPredictionStatus(requestId);
-        }, 1000);
-
+        const result = await activePoll.promise
+        predictionResult.value = result.resultData
+        loading.value = false
+        activePoll = null
       } catch (error) {
-        console.error(error);
-        alert(error.message || "Произошла ошибка при отправке запроса");
-        loading.value = false;
+        activePoll = null
+        loading.value = false
+        if (error.message === 'Опрос отменён') return
+        errorMessage.value = error.message || 'Произошла ошибка при расчёте прогноза'
       }
-    };
+    }
 
-    const checkPredictionStatus = async (requestId) => {
-      try {
-        const response = await fetch(`/api/results/${requestId}`, {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`,
-            'Content-Type': 'application/json'
-          }
-        });
-
-        if (!response.ok) throw new Error(`Ошибка опроса: ${response.status}`);
-
-        const result = await response.json();
-
-        if (result.status === 'COMPLETED') {
-          clearInterval(pollInterval);
-          predictionResult.value = result.resultData;
-          loading.value = false;
-        } else if (result.status === 'ERROR') {
-          clearInterval(pollInterval);
-          throw new Error("Бэкенд вернул статус ошибки при расчете.");
-        } else {
-          loadingStatus.value = "Вычисления на сервере...";
-        }
-
-      } catch (error) {
-        console.error(error);
-        clearInterval(pollInterval);
-        alert(error.message || "Ошибка при получении результатов расчета");
-        loading.value = false;
-      }
-    };
-
-    // 2. Обязательно возвращаем PLATFORM_LABELS, чтобы шаблон его увидел
     return {
       plannedCosts,
       predictionResult,
       loading,
       loadingStatus,
+      errorMessage,
+      fieldError,
       formatDecimal,
       startPrediction,
-      PLATFORM_LABELS
-    };
-  }
+      cancelPrediction,
+      PLATFORM_LABELS,
+    }
+  },
 }
 </script>
 
 <template>
   <div class="prediction-container">
-    <h3 class="title">Прогноз объема продаж для платформы:
+    <h3 class="title">
+      Прогноз объема продаж для платформы:
       <span class="platform-badge">{{ PLATFORM_LABELS[selectedPlatform] || selectedPlatform }}</span>
     </h3>
 
     <div class="prediction-form">
       <div class="input-block">
-        <label>Планируемые расходы:</label>
+        <label for="planned-costs">Планируемые расходы</label>
         <div class="capsule-container input-wrapper">
           <input
-              type="text"
-              inputmode="decimal"
-              v-model="plannedCosts"
-              @blur="formatDecimal"
-              :disabled="loading"
+            id="planned-costs"
+            type="text"
+            inputmode="decimal"
+            v-model="plannedCosts"
+            :disabled="loading"
+            :aria-invalid="!!fieldError"
+            aria-describedby="planned-costs-error"
+            @blur="formatDecimal"
           >
-          <span class="currency">₽</span>
+          <span class="currency" aria-hidden="true">₽</span>
         </div>
+        <p v-if="fieldError" id="planned-costs-error" class="field-error" role="alert">
+          {{ fieldError }}
+        </p>
       </div>
 
       <div class="actions-block">
         <button
-            class="btn-predict"
-            @click="startPrediction"
-            :disabled="loading || !plannedCosts"
+          v-if="loading"
+          type="button"
+          class="ui-btn ui-btn--ghost"
+          @click="cancelPrediction"
+        >
+          Отменить
+        </button>
+        <button
+          type="button"
+          class="ui-btn ui-btn--secondary"
+          :disabled="loading || !plannedCosts"
+          :aria-busy="loading"
+          @click="startPrediction"
         >
           <span v-if="!loading">Рассчитать прогноз</span>
-          <div v-else class="loader-wrapper">
-            <div class="spinner"></div>
+          <span v-else class="loader-wrapper">
+            <span class="ui-spinner ui-spinner--dark" role="status" aria-label="Загрузка" />
             <span class="status-text">{{ loadingStatus }}</span>
-          </div>
+          </span>
         </button>
       </div>
     </div>
 
-    <div v-if="predictionResult" class="result-card">
-      <h4>Результат анализа модели:</h4>
+    <div v-if="errorMessage" class="ui-alert ui-alert--error" role="alert">
+      {{ errorMessage }}
+    </div>
+
+    <div v-else-if="!predictionResult && !loading" class="ui-empty">
+      <p>Укажите планируемые расходы и нажмите «Рассчитать прогноз».</p>
+    </div>
+
+    <div v-if="predictionResult" class="result-card" role="status" aria-live="polite">
+      <h4>Результат анализа модели</h4>
       <div class="result-grid">
         <div class="result-item">
-          <span class="label">Платформа:</span>
+          <span class="label">Платформа</span>
           <span class="value">{{ PLATFORM_LABELS[predictionResult.platform] || predictionResult.platform }}</span>
         </div>
         <div class="result-item">
-          <span class="label">Бюджет расходов:</span>
+          <span class="label">Бюджет расходов</span>
           <span class="value">{{ Number(predictionResult.planned_costs).toLocaleString() }} ₽</span>
         </div>
-        <div class="result-item result-item-predict highlight">
-          <span class="label">Прогноз продаж:</span>
+        <div class="result-item highlight">
+          <span class="label">Прогноз продаж</span>
           <span class="value">{{ Number(predictionResult.predicted_sales).toLocaleString() }} ₽</span>
         </div>
       </div>
@@ -185,22 +216,27 @@ export default {
 </template>
 
 <style scoped lang="scss">
-@use "@/assets/constants" as *; // Используем ваши переменные, если есть
+@use "@/assets/constants" as *;
 
 .prediction-container {
-  padding: 10px;
+  padding: 0;
+  width: 100%;
+  min-width: 0;
 
   .title {
-    font-size: 18px;
-    margin-bottom: 25px;
+    font-size: clamp(16px, 2vw, 18px);
+    margin: 0 0 20px;
     color: #333;
+    line-height: 1.4;
 
     .platform-badge {
+      display: inline-block;
       background: #e6f7ff;
-      color: #1890ff;
+      color: $blue;
       padding: 2px 10px;
       border-radius: 10px;
       font-weight: 600;
+      margin-top: 4px;
     }
   }
 }
@@ -208,9 +244,8 @@ export default {
 .prediction-form {
   display: flex;
   flex-direction: column;
-  //align-items: flex-end;
-  gap: 30px;
-  margin-bottom: 30px;
+  gap: 24px;
+  margin-bottom: 24px;
 }
 
 .input-block {
@@ -224,92 +259,65 @@ export default {
   }
 }
 
+.field-error {
+  margin: 0;
+  color: $error;
+  font-size: 13px;
+}
+
 .capsule-container {
   border: 1px solid #e0e0e0;
-  border-radius: 14px;
-  height: 42px;
+  border-radius: $radius-md;
+  min-height: 44px;
   display: flex;
   align-items: center;
   padding: 0 15px;
   background: white;
-  width: 240px;
+  width: 100%;
+  max-width: 280px;
 
   input {
     border: none;
     outline: none;
     width: 100%;
+    min-width: 0;
     font-size: 15px;
     background: transparent;
-    &:disabled {
-      color: #999;
-    }
+    &:disabled { color: #999; }
   }
   .currency {
     margin-left: 8px;
     color: #333;
+    flex-shrink: 0;
   }
 }
 
-.btn-predict {
-  background: #1890ff;
-  color: white;
-  border: none;
-  height: 44px;
-  padding: 0 40px;
-  border-radius: 20px;
-  font-size: 16px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-
-  &:hover:not(:disabled) {
-    background: #40a9ff;
-  }
-
-  &:disabled {
-    background: #f5f5f5;
-    border: 1px solid #d9d9d9;
-    color: rgba(0, 0, 0, 0.25);
-    cursor: not-allowed;
-  }
-}
-
-/* Стили крутилки (CSS Spinner) */
-.loader-wrapper {
+.actions-block {
   display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.loader-wrapper {
+  display: inline-flex;
   align-items: center;
   gap: 10px;
 }
 
-.spinner {
-  width: 20px;
-  height: 20px;
-  border: 2px solid rgba(242, 123, 0, 0.2);
-  border-top-color: #f27b00; /* Оранжевый акцент под ваш стиль */
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
 .status-text {
   font-size: 14px;
-  color: #666;
+  color: $gray-600;
 }
 
-/* Карточка результатов */
 .result-card {
   background: #f6ffed;
   border: 1px solid #b7eb8f;
   border-radius: 15px;
   padding: 20px;
-  animation: fadeIn 0.3s ease-in-out;
 
   h4 {
-    margin-top: 0;
-    margin-bottom: 15px;
+    margin: 0 0 15px;
     color: #389e0d;
     font-size: 16px;
   }
@@ -337,17 +345,22 @@ export default {
     color: #262626;
   }
 
-  &.highlight {
-    .value {
-      color: #389e0d;
-      font-weight: 700;
-      font-size: 18px;
-    }
+  &.highlight .value {
+    color: #389e0d;
+    font-weight: 700;
+    font-size: 18px;
   }
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+@media (max-width: 767px) {
+  .capsule-container {
+    max-width: none;
+  }
+
+  .actions-block {
+    .ui-btn {
+      width: 100%;
+    }
+  }
 }
 </style>

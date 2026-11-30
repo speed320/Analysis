@@ -1,80 +1,126 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
-const router = useRouter();
-
-// 1. Инициализируем переменную сразу (чтобы при первой загрузке состояние было верным)
-const isAuthenticated = ref(!!localStorage.getItem('token'));
-
-// Функция для обновления статуса
-const updateAuthStatus = () => {
-  isAuthenticated.value = !!localStorage.getItem('token');
-};
-
-// Функция, которая слушает изменения из других вкладок или компонентов
-const handleStorageChange = (event) => {
-  // Нас интересует только изменение ключа 'token'
-  if (event.key === 'token') {
-    isAuthenticated.value = !!event.newValue;
-  }
-};
-
-onMounted(() => {
-  updateAuthStatus();
-
-  window.addEventListener('storage', handleStorageChange);
-
-  const originalSetItem = localStorage.setItem;
-  localStorage.setItem = function (key, value) {
-    originalSetItem.apply(this, arguments);
-    if (key === 'token') {
-      isAuthenticated.value = true;
-    }
-  };
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener('storage', handleStorageChange);
-});
+const router = useRouter()
+const auth = useAuthStore()
+const menuOpen = ref(false)
 
 const handleLogout = () => {
-  localStorage.removeItem('token');
-  isAuthenticated.value = false;
-  router.push('/login');
-};
+  menuOpen.value = false
+  auth.logout()
+  router.push('/login')
+}
+
+const closeMenu = () => {
+  menuOpen.value = false
+}
+
+const toggleMenu = () => {
+  menuOpen.value = !menuOpen.value
+}
+
+const onKeydown = (event) => {
+  if (event.key === 'Escape' && menuOpen.value) {
+    menuOpen.value = false
+  }
+}
+
+watch(
+  () => router.currentRoute.value.fullPath,
+  () => {
+    menuOpen.value = false
+  }
+)
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
   <header class="header">
     <div class="container">
       <div class="header__content">
-        <div class="header__logo">
-          <img src="@/assets/svg/logo_analyse.svg" alt="Лого"/>
+        <router-link to="/" class="header__logo" @click="closeMenu">
+          <img src="@/assets/svg/logo_analyse.svg" alt="" />
           <span class="header__logo-text">Прогноз Маркет</span>
-        </div>
+        </router-link>
 
-        <nav class="header__nav-links">
-          <router-link to="/parameters" class="header__nav-link">Ввод параметров</router-link>
-          <router-link to="/analysis" class="header__nav-link">Анализ и визуализация</router-link>
-        </nav>
+        <button
+          type="button"
+          class="header__burger"
+          :aria-expanded="menuOpen"
+          aria-controls="main-nav"
+          aria-label="Открыть меню"
+          @click="toggleMenu"
+        >
+          <span />
+          <span />
+          <span />
+        </button>
 
-        <div class="header__auth">
-          <button
-              v-if="isAuthenticated"
-              @click="handleLogout"
+        <div
+          id="main-nav"
+          class="header__panel"
+          :class="{ 'header__panel--open': menuOpen }"
+        >
+          <nav v-if="auth.isAuthenticated" class="header__nav-links" aria-label="Основная навигация">
+            <router-link
+              to="/parameters"
+              class="header__nav-link"
+              active-class="header__nav-link--active"
+              custom
+              v-slot="{ href, navigate, isActive }"
+            >
+              <a
+                :href="href"
+                class="header__nav-link"
+                :class="{ 'header__nav-link--active': isActive }"
+                :aria-current="isActive ? 'page' : undefined"
+                @click="navigate"
+              >
+                Ввод параметров
+              </a>
+            </router-link>
+            <router-link
+              to="/analysis"
+              class="header__nav-link"
+              active-class="header__nav-link--active"
+              custom
+              v-slot="{ href, navigate, isActive }"
+            >
+              <a
+                :href="href"
+                class="header__nav-link"
+                :class="{ 'header__nav-link--active': isActive }"
+                :aria-current="isActive ? 'page' : undefined"
+                @click="navigate"
+              >
+                Анализ и визуализация
+              </a>
+            </router-link>
+          </nav>
+
+          <div class="header__auth">
+            <button
+              v-if="auth.isAuthenticated"
+              type="button"
               class="header__logout-btn"
-          >
-            Выйти
-          </button>
+              @click="handleLogout"
+            >
+              Выйти
+            </button>
 
-          <router-link
+            <router-link
               v-else
               to="/login"
               class="header__nav-link"
-          >
-            Войти
-          </router-link>
+              @click="closeMenu"
+            >
+              Войти
+            </router-link>
+          </div>
         </div>
       </div>
     </div>
@@ -83,54 +129,105 @@ const handleLogout = () => {
 
 <style lang="scss" scoped>
 @use "@/assets/constants" as *;
+
 .header {
   background-color: $blue;
-  height: 100px;
-  border-radius: 0 0 20px 20px ;
-  &__content{
+  min-height: 84px;
+  border-radius: 0 0 $radius-lg $radius-lg;
+  position: relative;
+  z-index: 100;
+
+  &__content {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    height: 100%;
+    min-height: 84px;
+    gap: 16px;
   }
 
-  &__logo{
+  &__logo {
     display: flex;
     align-items: center;
+    text-decoration: none;
+    flex-shrink: 0;
 
-    &-text{
-      margin-left: 30px;
-      font-size: 22px;
-      color: $white;
-      max-width: 100px;
+    img {
+      width: 48px;
+      height: auto;
+      filter: brightness(0) invert(1);
     }
 
+    &-text {
+      margin-left: 16px;
+      font-size: 20px;
+      color: $white;
+      max-width: 110px;
+      line-height: 1.15;
+      font-weight: 600;
+    }
   }
 
-  &__nav-links{
+  &__burger {
+    display: none;
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 10px;
+    background: transparent;
+    padding: 10px;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+
+    span {
+      display: block;
+      height: 2px;
+      background: $white;
+      border-radius: 2px;
+    }
+  }
+
+  &__panel {
     display: flex;
-    gap: 40px;
+    align-items: center;
+    gap: 32px;
+    flex: 1;
+    justify-content: flex-end;
   }
 
-  &__nav-link{
+  &__nav-links {
+    display: flex;
+    gap: 28px;
+    align-items: center;
+  }
+
+  &__nav-link {
     font-family: 'Inter', sans-serif;
     text-decoration: none;
     cursor: pointer;
-    font-size: 20px;
+    font-size: 18px;
     color: $white;
     font-weight: 500;
+    background: none;
+    border: none;
+
     &:hover {
-      opacity: 0.8;
-      transition: 0.2s;
+      opacity: 0.85;
     }
-    &.router-link-active{
+
+    &--active,
+    &.router-link-active {
       color: $orange;
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.45);
+      border-radius: 6px;
     }
   }
 
-  &__auth{
-    font-size: 24px;
-    color: $white;
+  &__auth {
     display: flex;
     align-items: center;
   }
@@ -140,14 +237,62 @@ const handleLogout = () => {
     background: none;
     border: none;
     cursor: pointer;
-    font-size: 20px;
+    font-size: 18px;
     color: $white;
     font-weight: 500;
-    padding: 0;
+    min-height: 44px;
+    padding: 0 4px;
 
     &:hover {
       color: $orange;
-      transition: 0.2s;
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.45);
+      border-radius: 6px;
+    }
+  }
+}
+
+@media (max-width: 991px) {
+  .header {
+    &__burger {
+      display: flex;
+    }
+
+    &__panel {
+      display: none;
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      top: calc(100% - 8px);
+      flex-direction: column;
+      align-items: stretch;
+      gap: 16px;
+      background: $blue;
+      border-radius: $radius-md;
+      padding: 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+
+      &--open {
+        display: flex;
+      }
+    }
+
+    &__nav-links {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    &__nav-link,
+    &__logout-btn {
+      width: 100%;
+      text-align: left;
+      padding: 12px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
     }
   }
 }
